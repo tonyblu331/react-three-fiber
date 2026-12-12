@@ -1,6 +1,9 @@
 // Run after pnpm install, with Playwright available and Chromium installed.
 // node benches/three-matrix.mjs node_modules/three /path/to/another/node_modules/three
 // CHROMIUM_PATH selects a system Chromium. SOFTWARE_GPU=1 opts into SwiftShader.
+// Optional CPU comparison against the preceding visibility implementation.
+// git show 51b2b9ec:packages/fiber/src/core/visibility.ts > /tmp/visibility.ts
+// BASELINE_VISIBILITY=/tmp/visibility.ts node benches/three-matrix.mjs
 import { build } from 'esbuild'
 import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
@@ -97,13 +100,36 @@ try {
       ]),
     )
     alias['three/examples'] = join(root, 'examples')
+    const baseline = process.env.BASELINE_VISIBILITY
+    const cpu = baseline
+      ? await run({
+          alias,
+          entryPoints: ['benches/visibility-cpu.js'],
+          plugins: [
+            {
+              name: 'baseline',
+              setup(build) {
+                build.onResolve({ filter: /^baseline-visibility$/ }, () => ({
+                  path: resolve(baseline),
+                  namespace: 'baseline',
+                }))
+                build.onLoad({ filter: /.*/, namespace: 'baseline' }, ({ path }) => ({
+                  contents: readFileSync(path, 'utf8'),
+                  loader: 'ts',
+                  resolveDir: resolve('packages/fiber/src/core'),
+                }))
+              },
+            },
+          ],
+        })
+      : undefined
     const integration = await run({ alias, entryPoints: ['benches/visibility.jsx'] })
     const normal = await run({ alias, entryPoints: ['benches/plane.jsx'] })
     const minimal = await run({ alias, entryPoints: ['benches/plane.jsx'], plugins: [explicit] })
     if (Number(integration.report?.revision) !== Number(pkg.version.split('.')[1])) process.exitCode = 1
     console.log(
       JSON.stringify(
-        { version: pkg.version, software, browser: browser.version(), integration, normal, minimal },
+        { version: pkg.version, software, browser: browser.version(), cpu, integration, normal, minimal },
         null,
         2,
       ),

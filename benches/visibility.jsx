@@ -45,8 +45,25 @@ async function rendererCheck(gl) {
   await until(() => mesh.parent?.visible)
   draw()
   await flush()
-  root.render(<primitive object={mesh} onFramed={() => {}} />)
+  const framed = []
+  root.render(<primitive object={mesh} onFramed={(value) => framed.push(value)} />)
   await until(() => mesh.parent?.isScene && !mesh.occlusionTest)
+  const rig = new T.Group()
+  state.scene.add(rig)
+  rig.add(state.camera)
+  rig.position.x = 100
+  draw()
+  const outside = !state.frustum.containsPoint(new T.Vector3())
+  rig.position.x = 0
+  draw()
+  const inside = state.frustum.containsPoint(new T.Vector3())
+  const sameFrame = outside && inside && framed.join(',') === 'false,true'
+  state.scene.add(state.camera)
+  state.scene.remove(rig)
+  let dprNotifications = 0
+  const unsubscribe = store.subscribe(() => dprNotifications++)
+  for (let i = 0; i < 100; i++) store.getState().setDpr([1, 1])
+  unsubscribe()
   let count = 0,
     render = renderer.render.bind(renderer)
   renderer.render = (...args) => {
@@ -74,6 +91,11 @@ async function rendererCheck(gl) {
   const result = {
     backend: gl ? 'WebGL' : 'WebGPU',
     visible,
+    sameFrame,
+    outside,
+    inside,
+    framed,
+    dprNotifications,
     restored: mesh.occlusionTest === undefined,
     counts,
     medianMsPerFrame: samples.sort((a, b) => a - b)[3],
@@ -140,7 +162,14 @@ async function main() {
   }
   report.passed =
     report.projection.fiberErrors === 0 &&
-    report.renderers.every((r) => r.restored && r.visible.join(',') === 'false,true' && r.counts.join(',') === '2,6,12')
+    report.renderers.every(
+      (r) =>
+        r.sameFrame &&
+        r.dprNotifications === 0 &&
+        r.restored &&
+        r.visible.join(',') === 'false,true' &&
+        r.counts.join(',') === '2,6,12',
+    )
   const pre = document.createElement('pre')
   pre.textContent = JSON.stringify(report, null, 2)
   document.body.appendChild(pre)

@@ -11,7 +11,7 @@ import * as THREE from 'three'
 import type { RootState, ReconcilerRoot, RootStore } from '#types'
 import { createCanvas } from '../../test-renderer/src/createTestCanvas'
 import { createRoot as createLegacyRoot } from '../src/legacy'
-import { createRoot as createDefaultRoot } from '../src'
+import { advance, createRoot as createDefaultRoot } from '../src'
 
 // Reset warning flag before each test to ensure clean state
 beforeEach(() => {
@@ -686,6 +686,42 @@ describe.each([
 
     expect(onFramed.mock.calls).toEqual([[true]])
     expect(store.getState().internal.visibilityRegistry.size).toBe(0)
+  })
+
+  it('keeps a reused primitive registered when it moves out of a group', async () => {
+    const { render } = await setup()
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry())
+    const first = vi.fn()
+    const second = vi.fn()
+    await render(
+      <group>
+        <primitive object={mesh} onFramed={first} />
+      </group>,
+    )
+    await advanceFrames(2)
+    await render(<primitive object={mesh} onFramed={second} />)
+    await advanceFrames(2)
+    expect(first.mock.calls).toEqual([[true]])
+    expect(second.mock.calls).toEqual([[true]])
+    await render(null)
+    expect(mesh).not.toHaveProperty('__r3f')
+  })
+
+  it.each([true, false])('sees parented camera motion before render (autoUpdateFrustum=%s)', async (auto) => {
+    const { store, render } = await setup()
+    store.getState().setSize(256, 256)
+    const framed = vi.fn()
+    await render(<Box onFramed={framed} />)
+    await advanceFrames(2)
+    const { camera, frustum, scene } = store.getState()
+    const rig = new THREE.Group()
+    scene.add(rig)
+    rig.add(camera)
+    store.setState({ autoUpdateFrustum: auto })
+    rig.position.x = 100
+    advance(performance.now(), true, store.getState())
+    expect(framed.mock.calls).toEqual([[true], [false]])
+    expect(frustum.containsPoint(new THREE.Vector3())).toBe(!auto)
   })
 
   it('onVisible respects hidden ancestors without changing onFramed', async () => {

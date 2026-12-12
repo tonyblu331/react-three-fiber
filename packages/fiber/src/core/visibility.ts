@@ -321,16 +321,24 @@ function isVisibleInHierarchy(object: Object3D): boolean {
  *
  * @param state - The current root state
  */
-export function checkVisibility(state: RootState): void {
+export function checkVisibility(state: RootState, currentFrustum?: Frustum): void {
   const { internal, camera } = state
   const registry = internal.visibilityRegistry
 
   // Early exit if no objects registered
   if (registry.size === 0) return
 
-  // Update temp frustum from current camera
-  tempFrustum ??= state.frustum.clone()
-  updateFrustum(camera, tempFrustum)
+  // Reuse the preceding job's planes. When the app owns state.frustum, keep its planes
+  // untouched and only measure the camera if a handler actually needs a frustum.
+  function framed(object: Object3D): boolean {
+    if (!currentFrustum) {
+      if (camera.matrixWorldAutoUpdate) camera.updateWorldMatrix(true, false)
+      tempFrustum ??= state.frustum.clone()
+      currentFrustum = updateFrustum(camera, tempFrustum)
+    }
+    object.updateWorldMatrix(true, false)
+    return intersectsFrustum(currentFrustum, object)
+  }
 
   // Iterate registered objects
   for (const entry of registry.values()) {
@@ -338,20 +346,10 @@ export function checkVisibility(state: RootState): void {
 
     // Compute frustum state once per object (shared between onFramed and onVisible)
     let inFrustum: boolean | null = null
-    const computeFrustum = () => {
-      if (inFrustum === null) {
-        // This runs before render, which is where three refreshes world matrices. Without this a
-        // newly mounted object is tested at the origin (an identity matrixWorld), so one placed out
-        // of view reported onFramed(true) and then onFramed(false) a frame later.
-        object.updateWorldMatrix(true, false)
-        inFrustum = intersectsFrustum(tempFrustum!, object)
-      }
-      return inFrustum
-    }
-
     //* Frustum Check (onFramed) --------------------------------
     if (handlers.onFramed) {
-      const currentInFrustum = computeFrustum()
+      const currentInFrustum = framed(object)
+      inFrustum = currentInFrustum
 
       // Fire only on state change
       if (currentInFrustum !== lastFramedState) {
@@ -376,7 +374,7 @@ export function checkVisibility(state: RootState): void {
     //* Combined Visibility Check (onVisible) --------------------------------
     if (handlers.onVisible) {
       // Always compute fresh frustum state for visibility check
-      const currentInFrustum = computeFrustum()
+      const currentInFrustum = inFrustum ?? framed(object)
 
       // Keep lastFramedState in sync even if onFramed isn't registered
       if (!handlers.onFramed && currentInFrustum !== lastFramedState) {
